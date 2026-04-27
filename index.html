@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Daniel Bentes - Turbo Pro</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Arial Black', sans-serif; background: #000; touch-action: none; }
+        canvas { display: block; }
+
+        .overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            display: flex; flex-direction: column; justify-content: center;
+            align-items: center; text-align: center; color: white; z-index: 30;
+        }
+
+        #ui-start { background: radial-gradient(circle, #2c3e50 0%, #000 100%); }
+        #ui-msg { background: rgba(0, 0, 0, 0.9); display: none; }
+        
+        h1 { font-size: 10vw; margin: 0; color: #f1c40f; -webkit-text-stroke: 2px #000; }
+        .info { font-size: 5vw; margin: 10px 0; color: #ecf0f1; }
+        .stats { font-size: 4vw; color: #f39c12; margin-bottom: 20px; }
+
+        .btn-ui {
+            padding: 20px 50px; font-size: 6vw; font-weight: bold;
+            background: #27ae60; color: white; border: none;
+            border-radius: 15px; cursor: pointer;
+        }
+
+        #hud {
+            position: absolute; top: 20px; width: 100%;
+            display: none; justify-content: space-around;
+            color: white; font-size: 1.2rem; z-index: 10;
+            background: rgba(0,0,0,0.3); padding: 10px 0;
+        }
+
+        #controls {
+            position: absolute; bottom: 30px; width: 100%;
+            display: none; justify-content: space-between;
+            padding: 0 20px; box-sizing: border-box; z-index: 20;
+        }
+        .control-group { display: flex; gap: 10px; }
+        .game-btn {
+            width: 75px; height: 75px; border-radius: 50%;
+            background: rgba(255, 255, 255, 0.2); backdrop-filter: blur(5px);
+            color: white; font-size: 1.2rem; border: 2px solid rgba(255,255,255,0.4);
+        }
+        #btn-go { background: rgba(46, 204, 113, 0.5); }
+        #btn-stop { background: rgba(231, 76, 60, 0.5); }
+    </style>
+</head>
+<body>
+
+    <div id="hud">
+        <div>NÍVEL: <span id="val-level">1</span></div>
+        <div>TEMPO: <span id="val-time">30</span>s</div>
+    </div>
+
+    <div id="ui-start" class="overlay">
+        <h1>TURBO PRO</h1>
+        <div class="info">Criador: Daniel Bentes</div>
+        <button class="btn-ui" onclick="startGame()">INICIAR</button>
+    </div>
+
+    <div id="ui-msg" class="overlay">
+        <h1 id="msg-title">BATEU!</h1>
+        <p id="msg-desc" class="info"></p>
+        <p id="msg-stats" class="stats"></p>
+        <button class="btn-ui" id="btn-action" onclick="handleAction()">PRÓXIMA FASE</button>
+    </div>
+
+    <div id="controls">
+        <div class="control-group">
+            <button id="btn-left" class="game-btn">◀</button>
+            <button id="btn-right" class="game-btn">▶</button>
+        </div>
+        <div class="control-group">
+            <button id="btn-stop" class="game-btn">STOP</button>
+            <button id="btn-go" class="game-btn">GO</button>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        let scene, camera, renderer, road, car, finishLine;
+        let traffic = [], stripes = [];
+        let speed = 0, level = 1, timeLeft = 30; // Tempo base 30s
+        let isPlaying = false, gameStatus = "ready";
+        let enemyBaseSpeed = 0.5;
+        
+        const trackLength = 700; 
+        const keys = { left: false, right: false, go: false };
+
+        function init() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 6, 12);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+            
+            road = new THREE.Mesh(new THREE.PlaneGeometry(22, 1400), new THREE.MeshPhongMaterial({ color: 0x333333 }));
+            road.rotation.x = -Math.PI / 2;
+            scene.add(road);
+
+            for(let i = 0; i < 40; i++) {
+                const s = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 5), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+                s.rotation.x = -Math.PI / 2;
+                s.position.set(0, 0.1, -i * 18);
+                scene.add(s);
+                stripes.push(s);
+            }
+
+            finishLine = new THREE.Mesh(new THREE.PlaneGeometry(22, 6), new THREE.MeshBasicMaterial({ color: 0x00ff00 }));
+            finishLine.rotation.x = -Math.PI / 2;
+            finishLine.position.y = 0.2;
+            scene.add(finishLine);
+
+            car = new THREE.Mesh(new THREE.BoxGeometry(2, 1.2, 4.5), new THREE.MeshPhongMaterial({ color: 0x3498db }));
+            car.position.y = 0.6;
+            scene.add(car);
+
+            setupControls();
+            setupLevel();
+            animate();
+        }
+
+        function setupLevel() {
+            // Tempo ajustado: 30 segundos, perdendo 1.5s por nível de dificuldade
+            timeLeft = Math.max(30 - (level * 1.5), 15);
+            enemyBaseSpeed = 0.5 + (level * 0.15);
+            
+            const colors = [0x1a1a1a, 0x1e3799, 0x0c2461, 0x079992, 0xb71540];
+            scene.background = new THREE.Color(colors[(level-1) % colors.length]);
+
+            finishLine.position.z = -trackLength;
+            
+            traffic.forEach(t => scene.remove(t));
+            traffic = [];
+            
+            const enemyCount = 6 + (level * 2); 
+            for(let i = 0; i < enemyCount; i++) {
+                const enemy = new THREE.Mesh(new THREE.BoxGeometry(2, 1.2, 4.5), new THREE.MeshPhongMaterial({ color: 0xff4757 }));
+                enemy.position.set((Math.random() - 0.5) * 16, 0.6, -100 - (i * 50));
+                scene.add(enemy);
+                traffic.push(enemy);
+            }
+            document.getElementById('val-level').innerText = level;
+            document.getElementById('val-time').innerText = Math.floor(timeLeft);
+        }
+
+        function startGame() {
+            document.getElementById('ui-start').style.display = 'none';
+            document.getElementById('hud').style.display = 'flex';
+            document.getElementById('controls').style.display = 'flex';
+            isPlaying = true;
+            gameStatus = "playing";
+            startTimer();
+        }
+
+        function startTimer() {
+            const timer = setInterval(() => {
+                if(gameStatus !== "playing") { clearInterval(timer); return; }
+                timeLeft--;
+                document.getElementById('val-time').innerText = timeLeft;
+                if(timeLeft <= 0) endGame("TEMPO ESGOTADO!", "Você foi lento demais.");
+            }, 1000);
+        }
+
+        function endGame(title, desc, win = false) {
+            isPlaying = false;
+            gameStatus = win ? "win" : "lost";
+            document.getElementById('ui-msg').style.display = 'flex';
+            document.getElementById('msg-title').innerText = title;
+            document.getElementById('msg-desc').innerText = desc;
+            document.getElementById('msg-stats').innerText = `Dificuldade Atual: Nível ${level}`;
+            document.getElementById('btn-action').innerText = win ? "PRÓXIMA FASE" : "TENTAR DE NOVO";
+        }
+
+        function handleAction() {
+            if(gameStatus === "win") level++;
+            speed = 0; car.position.x = 0;
+            setupLevel();
+            document.getElementById('ui-msg').style.display = 'none';
+            gameStatus = "playing"; isPlaying = true;
+            startTimer();
+        }
+
+        function setupControls() {
+            const bind = (id, key) => {
+                const el = document.getElementById(id);
+                el.addEventListener('touchstart', (e) => { e.preventDefault(); keys[key] = true; });
+                el.addEventListener('touchend', () => { keys[key] = false; });
+            };
+            bind('btn-left', 'left'); bind('btn-right', 'right'); bind('btn-go', 'go');
+            document.getElementById('btn-stop').addEventListener('touchstart', () => speed = 0);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if(isPlaying) {
+                if(keys.go) speed = Math.min(speed + 0.02, 1.5);
+                else speed *= 0.98;
+
+                if(keys.left && car.position.x > -9) car.position.x -= 0.25;
+                if(keys.right && car.position.x < 9) car.position.x += 0.25;
+
+                finishLine.position.z += speed;
+                
+                stripes.forEach(s => {
+                    s.position.z += speed;
+                    if(s.position.z > 20) s.position.z = -400;
+                });
+
+                traffic.forEach(t => {
+                    t.position.z += speed + enemyBaseSpeed; 
+                    if(t.position.z > 20) {
+                        t.position.z = -trackLength - 50;
+                        t.position.x = (Math.random() - 0.5) * 16;
+                    }
+                    if(car.position.distanceTo(t.position) < 2.5) endGame("BATEU!", "O tráfego te pegou!");
+                });
+
+                if(finishLine.position.z > 5) endGame("VITÓRIA!", `Fase ${level} completada!`, true);
+            }
+            renderer.render(scene, camera);
+        }
+
+        init();
+    </script>
+</body>
+</html>
